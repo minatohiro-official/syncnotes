@@ -376,3 +376,7 @@ html, body {
   .btn { padding: 15px 20px; font-size: 1.05rem; }
   .text-input { padding: 15px 16px; font-size: 1.05rem; }
 }
+
+
+/* 画像添付 */
+.note-images{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:10px;padding:0 0 28px;overflow-y:auto}.note-images:empty{display:none}.note-image-card{position:relative;min-height:112px;border:1px solid var(--border);border-radius:var(--radius-sm);overflow:hidden;background:var(--bg);box-shadow:var(--shadow-sm)}.note-image-card img{display:block;width:100%;height:128px;object-fit:cover;cursor:zoom-in}.note-image-loading{display:flex;align-items:center;justify-content:center;height:112px;color:var(--text-dim);font-size:.78rem}.note-image-remove{position:absolute;right:6px;top:6px;width:28px;height:28px;border:0;border-radius:50%;background:rgba(24,22,38,.72);color:#fff;font-size:18px;line-height:1;cursor:pointer}.note-image-remove:hover{background:#e0435a}.image-drop-active{outline:2px dashed var(--accent);outline-offset:-8px;background:var(--accent-light)}.image-dialog{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(18,14,35,.72);cursor:zoom-out}.image-dialog img{max-width:100%;max-height:100%;object-fit:contain;border-radius:var(--radius-sm);box-shadow:var(--shadow-lg)}@media(max-width:720px){.note-images{grid-template-columns:repeat(2,minmax(0,1fr));padding-bottom:calc(28px + env(safe-area-inset-bottom))}.note-image-card img{height:150px}}
