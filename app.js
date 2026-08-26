@@ -538,12 +538,23 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
     syncStatusEl.textContent = '画像を保存中…';
     addImageBtn.classList.add('is-saving');
     try {
+      // 旧バージョンで保存された1枚目は大きめなので、2枚目を足す前に再圧縮する
+      const normalized = [];
+      for (const image of existing) {
+        if ((image.size || 0) <= INLINE_IMAGE_MAX_BYTES) {
+          normalized.push(image);
+        } else {
+          const oldBlob = await fetch(image.dataUrl).then((response) => response.blob());
+          const smallBlob = await compressImage(new File([oldBlob], image.name || 'image.jpg', { type: 'image/jpeg' }));
+          normalized.push({ ...image, dataUrl: await blobToDataUrl(smallBlob), size: smallBlob.size, type: 'image/jpeg' });
+        }
+      }
       const additions = [];
       for (const file of selected) {
         const blob = await compressImage(file);
         additions.push({ id: makeImageId(), dataUrl: await blobToDataUrl(blob), name: file.name || 'image.jpg', type: 'image/jpeg', size: blob.size });
       }
-      const images = [...existing, ...additions];
+      const images = [...normalized, ...additions];
       await notesRef.doc(currentNoteId).update({ images, imageCount: images.length, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
       if (note) note.images = images;
       renderNoteImages(note || { id: currentNoteId, images });
