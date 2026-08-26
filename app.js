@@ -388,7 +388,7 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
     contentInput.addEventListener('paste', (event) => { const files = Array.from(event.clipboardData?.files || []).filter((file) => file.type.startsWith('image/')); if (files.length) { event.preventDefault(); addImages(files, notesRef); } });
     ['dragenter', 'dragover'].forEach((type) => noteImagesEl.addEventListener(type, (event) => { event.preventDefault(); if (currentNoteId) noteImagesEl.classList.add('image-drop-active'); }));
     ['dragleave', 'drop'].forEach((type) => noteImagesEl.addEventListener(type, (event) => { event.preventDefault(); noteImagesEl.classList.remove('image-drop-active'); }));
-    noteImagesEl.addEventListener('drop', (event) => { const files = Array.from(event.dataTransfer?.files || []).filter((file) => file.type.startsWith('image/')); if (files.length) addImages(files, notesRef, storage); });
+    noteImagesEl.addEventListener('drop', (event) => { const files = Array.from(event.dataTransfer?.files || []).filter((file) => file.type.startsWith('image/')); if (files.length) addImages(files, notesRef); });
 
     searchInput.addEventListener('input', renderNotesList);
 
@@ -501,15 +501,23 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
       if (!file.type.startsWith('image/')) return reject(new Error('画像ファイルを選んでください。'));
       const source = new Image(), objectUrl = URL.createObjectURL(file);
       source.onload = () => {
-        const ratio = Math.min(1, 1200 / Math.max(source.naturalWidth, source.naturalHeight));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(source.naturalWidth * ratio));
-        canvas.height = Math.max(1, Math.round(source.naturalHeight * ratio));
-        canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
-        canvas.toBlob((blob) => {
-          URL.revokeObjectURL(objectUrl);
-          blob ? resolve(blob) : reject(new Error('画像を処理できませんでした。'));
-        }, 'image/jpeg', .68);
+        const baseRatio = Math.min(1, 1200 / Math.max(source.naturalWidth, source.naturalHeight));
+        const encode = (scale, quality) => {
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(source.naturalWidth * baseRatio * scale));
+          canvas.height = Math.max(1, Math.round(source.naturalHeight * baseRatio * scale));
+          canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+          canvas.toBlob((blob) => {
+            if (!blob) { URL.revokeObjectURL(objectUrl); reject(new Error('画像を処理できませんでした。')); return; }
+            if (blob.size <= INLINE_IMAGE_MAX_BYTES || scale <= .48) {
+              URL.revokeObjectURL(objectUrl);
+              resolve(blob);
+            } else {
+              encode(scale * .72, Math.max(.42, quality - .12));
+            }
+          }, 'image/jpeg', quality);
+        };
+        encode(1, .68);
       };
       source.onerror = () => { URL.revokeObjectURL(objectUrl); reject(new Error('画像を読み込めませんでした。')); };
       source.src = objectUrl;
@@ -537,9 +545,6 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
     try {
       const file = files[0];
       const blob = await compressImage(file);
-      if (blob.size > INLINE_IMAGE_MAX_BYTES) {
-        throw new Error('画像が大きすぎます。写真を少し切り抜くか、小さめの画像を選んでください。');
-      }
       const image = {
         id: makeImageId(),
         inline: true,
