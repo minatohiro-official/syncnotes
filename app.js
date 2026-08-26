@@ -45,6 +45,9 @@ const fontSizeLabel = document.getElementById('font-size-label');
 const fontSizeDecreaseBtn = document.getElementById('font-size-decrease');
 const fontSizeIncreaseBtn = document.getElementById('font-size-increase');
 const fontFamilySelect = document.getElementById('font-family-select');
+const addImageBtn = document.getElementById('add-image-btn');
+const imageInput = document.getElementById('image-input');
+const noteImagesEl = document.getElementById('note-images');
 
 let notes = [];
 let currentNoteId = null;
@@ -144,6 +147,7 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
   firebase.initializeApp(window.FIREBASE_CONFIG);
   const auth = firebase.auth();
   const db = firebase.firestore();
+  const storage = firebase.storage();
   db.enablePersistence({ synchronizeTabs: true }).catch(() => {
     // 複数タブや非対応ブラウザでは失敗することがあるが致命的ではない
   });
@@ -381,6 +385,12 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
 
     titleInput.addEventListener('input', () => scheduleSave(notesRef));
     contentInput.addEventListener('input', () => scheduleSave(notesRef));
+    imageInput.addEventListener('change', () => addImages(Array.from(imageInput.files || []), notesRef, storage));
+    addImageBtn.addEventListener('click', () => { if (currentNoteId) imageInput.click(); });
+    contentInput.addEventListener('paste', (event) => { const files = Array.from(event.clipboardData?.files || []).filter((file) => file.type.startsWith('image/')); if (files.length) { event.preventDefault(); addImages(files, notesRef, storage); } });
+    ['dragenter', 'dragover'].forEach((type) => noteImagesEl.addEventListener(type, (event) => { event.preventDefault(); if (currentNoteId) noteImagesEl.classList.add('image-drop-active'); }));
+    ['dragleave', 'drop'].forEach((type) => noteImagesEl.addEventListener(type, (event) => { event.preventDefault(); noteImagesEl.classList.remove('image-drop-active'); }));
+    noteImagesEl.addEventListener('drop', (event) => { const files = Array.from(event.dataTransfer?.files || []).filter((file) => file.type.startsWith('image/')); if (files.length) addImages(files, notesRef, storage); });
 
     searchInput.addEventListener('input', renderNotesList);
 
@@ -393,6 +403,7 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
       title: '',
       content: '',
       tags: [],
+      images: [],
       createdAt: now,
       updatedAt: now,
     }).then((docRef) => {
@@ -480,6 +491,15 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
       });
     }, 500);
   }
+
+  // --- 画像添付 ---
+  const MAX_IMAGE_COUNT = 12, MAX_SOURCE_SIZE = 15 * 1024 * 1024, imageUrlCache = new Map();
+  const makeImageId = () => Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,10);
+  function compressImage(file) { return new Promise((resolve,reject) => { if(!file.type.startsWith('image/')) return reject(new Error('画像ファイルを選んでください。')); if(file.size > MAX_SOURCE_SIZE) return reject(new Error('画像は1枚15MBまでです。')); const source=new Image(), objectUrl=URL.createObjectURL(file); source.onload=()=>{const ratio=Math.min(1,1920/Math.max(source.naturalWidth,source.naturalHeight)), canvas=document.createElement('canvas'); canvas.width=Math.max(1,Math.round(source.naturalWidth*ratio)); canvas.height=Math.max(1,Math.round(source.naturalHeight*ratio)); canvas.getContext('2d').drawImage(source,0,0,canvas.width,canvas.height); canvas.toBlob(blob=>{URL.revokeObjectURL(objectUrl);blob?resolve(blob):reject(new Error('画像を処理できませんでした。'));},'image/jpeg',.86);}; source.onerror=()=>{URL.revokeObjectURL(objectUrl);reject(new Error('画像を読み込めませんでした。'));}; source.src=objectUrl; }); }
+  async function addImages(files,notesRef,storage){if(!currentNoteId||!files.length||!auth.currentUser)return;const note=notes.find(x=>x.id===currentNoteId),existing=(note&&note.images)||[],available=MAX_IMAGE_COUNT-existing.length;if(available<=0){alert('画像は1つのメモに最大'+MAX_IMAGE_COUNT+'枚までです。');return}const selected=files.slice(0,available);if(files.length>available)alert('画像は最大'+MAX_IMAGE_COUNT+'枚まで追加できます。');syncStatusEl.textContent='画像を保存中…';addImageBtn.disabled=true;try{const attachments=[];for(const file of selected){const blob=await compressImage(file),id=makeImageId(),path='users/'+auth.currentUser.uid+'/notes/'+currentNoteId+'/'+id+'.jpg';await storage.ref().child(path).put(blob,{contentType:'image/jpeg'});attachments.push({id,path,name:file.name||'image.jpg',type:'image/jpeg',size:blob.size});}const images=[...existing,...attachments];await notesRef.doc(currentNoteId).update({images,updatedAt:firebase.firestore.FieldValue.serverTimestamp()});if(note)note.images=images;renderNoteImages(note||{images},storage);syncStatusEl.textContent='同期済み ✓';}catch(err){console.error(err);syncStatusEl.textContent='画像の保存エラー';alert('画像を保存できませんでした。Firebase Storageの設定を確認してください。');}finally{imageInput.value='';addImageBtn.disabled=false;}}
+  function renderNoteImages(note,storage){noteImagesEl.innerHTML='';(note.images||[]).forEach(attachment=>{const card=document.createElement('div'),loading=document.createElement('div'),remove=document.createElement('button');card.className='note-image-card';loading.className='note-image-loading';loading.textContent='画像を読み込み中…';remove.type='button';remove.className='note-image-remove';remove.title='画像を削除';remove.textContent='×';remove.addEventListener('click',()=>removeImage(attachment,storage));card.append(loading,remove);noteImagesEl.appendChild(card);const setImage=url=>{if(currentNoteId!==note.id)return;const image=document.createElement('img');image.src=url;image.alt=attachment.name||'添付画像';image.addEventListener('click',()=>openImageDialog(url,image.alt));loading.replaceWith(image);},cached=imageUrlCache.get(attachment.path);if(cached)setImage(cached);else storage.ref().child(attachment.path).getDownloadURL().then(url=>{imageUrlCache.set(attachment.path,url);setImage(url);}).catch(()=>{loading.textContent='画像を表示できません';});});}
+  async function removeImage(attachment,storage){if(!currentNoteId||!currentNotesRef||!confirm('この画像を削除しますか？'))return;const note=notes.find(x=>x.id===currentNoteId),images=((note&&note.images)||[]).filter(image=>image.id!==attachment.id);syncStatusEl.textContent='画像を削除中…';try{await currentNotesRef.doc(currentNoteId).update({images,updatedAt:firebase.firestore.FieldValue.serverTimestamp()});try{await storage.ref().child(attachment.path).delete();}catch(err){console.warn(err)}imageUrlCache.delete(attachment.path);if(note)note.images=images;renderNoteImages(note||{images},storage);syncStatusEl.textContent='同期済み ✓';}catch(err){console.error(err);syncStatusEl.textContent='画像の削除エラー';}}
+  function openImageDialog(url,alt){const dialog=document.createElement('div'),image=document.createElement('img');dialog.className='image-dialog';image.src=url;image.alt=alt;dialog.appendChild(image);dialog.addEventListener('click',()=>dialog.remove());document.body.appendChild(dialog);}
 
   // --- タグ ---
   function normalizeTag(raw) {
@@ -620,7 +640,7 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
       const li = document.createElement('li');
       li.className = 'note-item' + (note.id === currentNoteId ? ' active' : '');
       const title = note.title && note.title.trim() ? note.title : '(無題)';
-      const preview = (note.content || '').slice(0, 60).replace(/\n/g, ' ');
+      const preview = (note.content || '').slice(0, 60).replace(/\n/g, ' ') || ((note.images || []).length ? '📷 画像 ' + note.images.length + '枚' : '');
       const date = note.updatedAt && note.updatedAt.toDate
         ? note.updatedAt.toDate().toLocaleString('ja-JP')
         : '';
@@ -660,6 +680,8 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
       copyNoteBtn.style.display = 'none';
       noteTagsEl.style.display = 'none';
       noteTagsEl.innerHTML = '';
+      noteImagesEl.innerHTML = '';
+      addImageBtn.style.display = 'none';
       editorMeta.textContent = '';
       emptyState.classList.add('visible');
       return;
@@ -668,10 +690,12 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
     titleInput.style.display = 'block';
     deleteBtn.style.display = 'inline-block';
     copyNoteBtn.style.display = 'inline-flex';
+    addImageBtn.style.display = 'inline-flex';
     noteTagsEl.style.display = 'flex';
     titleInput.value = note.title || '';
     contentInput.value = note.content || '';
     renderNoteTags(note);
+    renderNoteImages(note, storage);
     editorMeta.textContent = note.updatedAt && note.updatedAt.toDate
       ? '最終更新: ' + note.updatedAt.toDate().toLocaleString('ja-JP')
       : '';
