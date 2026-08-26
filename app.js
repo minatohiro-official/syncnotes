@@ -386,7 +386,6 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
     titleInput.addEventListener('input', () => scheduleSave(notesRef));
     contentInput.addEventListener('input', () => scheduleSave(notesRef));
     imageInput.addEventListener('change', () => addImages(Array.from(imageInput.files || []), notesRef, storage));
-    addImageBtn.addEventListener('click', () => { if (currentNoteId) imageInput.click(); });
     contentInput.addEventListener('paste', (event) => { const files = Array.from(event.clipboardData?.files || []).filter((file) => file.type.startsWith('image/')); if (files.length) { event.preventDefault(); addImages(files, notesRef, storage); } });
     ['dragenter', 'dragover'].forEach((type) => noteImagesEl.addEventListener(type, (event) => { event.preventDefault(); if (currentNoteId) noteImagesEl.classList.add('image-drop-active'); }));
     ['dragleave', 'drop'].forEach((type) => noteImagesEl.addEventListener(type, (event) => { event.preventDefault(); noteImagesEl.classList.remove('image-drop-active'); }));
