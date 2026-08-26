@@ -95,6 +95,7 @@
             </select>
           </div>
         </div>
+        <button id="add-image-btn" class="icon-btn" title="画像を追加">🖼</button>
         <button id="copy-note-btn" class="icon-btn" title="全文をコピー">📋</button>
         <button id="delete-note-btn" class="icon-btn" title="削除">🗑</button>
       </div>
@@ -102,6 +103,8 @@
       <input id="note-title" class="note-title-input" placeholder="タイトル" />
       <textarea id="note-content" class="note-content-input" placeholder="ここにメモを入力…" style="display:none;"></textarea>
       <div id="note-content-view" class="note-content-view" style="display:none;"></div>
+      <section id="note-images" class="note-images" aria-label="添付画像"></section>
+      <input id="image-input" type="file" accept="image/*" multiple hidden />
       <div id="empty-state" class="empty-state">
         <p>左のリストからメモを選ぶか、＋で新規作成してください。</p>
       </div>
@@ -127,6 +130,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-storage-compat.js"></script>
 <script src="firebase-config.js"></script>
 <script src="app.js"></script>
 <script src="bridge.js"></script>
