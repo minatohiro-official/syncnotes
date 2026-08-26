@@ -147,7 +147,6 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
   firebase.initializeApp(window.FIREBASE_CONFIG);
   const auth = firebase.auth();
   const db = firebase.firestore();
-  const storage = firebase.storage();
   db.enablePersistence({ synchronizeTabs: true }).catch(() => {
     // 複数タブや非対応ブラウザでは失敗することがあるが致命的ではない
   });
