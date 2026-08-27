@@ -52,6 +52,8 @@ const noteImagesEl = document.getElementById('note-images');
 let notes = [];
 let currentNoteId = null;
 let unsubscribeNotes = null;
+let unsubscribeImages = null;
+let currentNoteImages = [];
 let saveTimer = null;
 let currentNotesRef = null;
 let activeTagFilter = null;
@@ -254,6 +256,7 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
 
   signoutBtn.addEventListener('click', () => {
     if (unsubscribeNotes) unsubscribeNotes();
+    if (unsubscribeImages) unsubscribeImages();
     auth.signOut();
   });
 
@@ -412,13 +415,29 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
     });
   }
 
-  function deleteCurrentNote(notesRef) {
+  async function deleteCurrentNote(notesRef) {
     if (!currentNoteId) return;
     if (!confirm('このメモを削除しますか?')) return;
-    notesRef.doc(currentNoteId).delete();
-    currentNoteId = null;
-    renderEditor();
-    appContainer.classList.remove('show-editor');
+    const noteId = currentNoteId;
+    try {
+      syncStatusEl.textContent = 'メモを削除中…';
+      const imageDocs = await notesRef.doc(noteId).collection('images').get();
+      const batch = db.batch();
+      imageDocs.forEach((doc) => batch.delete(doc.ref));
+      batch.delete(notesRef.doc(noteId));
+      await batch.commit();
+      currentNoteId = null;
+      currentNoteImages = [];
+      if (unsubscribeImages) unsubscribeImages();
+      unsubscribeImages = null;
+      renderEditor();
+      appContainer.classList.remove('show-editor');
+      syncStatusEl.textContent = '同期済み ✓';
+    } catch (err) {
+      console.error(err);
+      syncStatusEl.textContent = '削除エラー';
+      alert('メモを削除できませんでした。');
+    }
   }
 
   // メモの本文にURLが含まれていたら自動で「リンク」タグを付け、
@@ -491,9 +510,10 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
   }
 
   // --- 画像添付 ---
-  // Firebase Storageは2026年以降Blazeプラン必須のため、無料のFirestoreに
-  // 画像を小さく圧縮して保存する。1メモ1枚・約550KBまでに制限して1MB制限を守る。
-  const INLINE_IMAGE_MAX_BYTES = 550 * 1024;
+  // Storageを使わず、各画像をFirestoreの個別ドキュメントに保存する。
+  // 1枚ずつ分けることで、メモ本体の1MB上限に触れずに無料枠で同期できる。
+  const MAX_IMAGE_COUNT = 8;
+  const INLINE_IMAGE_MAX_BYTES = 360 * 1024;
   const makeImageId = () => Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,10);
 
   function compressImage(file) {
@@ -501,7 +521,7 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
       if (!file.type.startsWith('image/')) return reject(new Error('画像ファイルを選んでください。'));
       const source = new Image(), objectUrl = URL.createObjectURL(file);
       source.onload = () => {
-        const baseRatio = Math.min(1, 1200 / Math.max(source.naturalWidth, source.naturalHeight));
+        const baseRatio = Math.min(1, 1000 / Math.max(source.naturalWidth, source.naturalHeight));
         const encode = (scale, quality) => {
           const canvas = document.createElement('canvas');
           canvas.width = Math.max(1, Math.round(source.naturalWidth * baseRatio * scale));
@@ -509,7 +529,7 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
           canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
           canvas.toBlob((blob) => {
             if (!blob) { URL.revokeObjectURL(objectUrl); reject(new Error('画像を処理できませんでした。')); return; }
-            if (blob.size <= INLINE_IMAGE_MAX_BYTES || scale <= .48) {
+            if (blob.size <= INLINE_IMAGE_MAX_BYTES || scale <= .42) {
               URL.revokeObjectURL(objectUrl);
               resolve(blob);
             } else {
@@ -517,7 +537,7 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
             }
           }, 'image/jpeg', quality);
         };
-        encode(1, .68);
+        encode(1, .64);
       };
       source.onerror = () => { URL.revokeObjectURL(objectUrl); reject(new Error('画像を読み込めませんでした。')); };
       source.src = objectUrl;
@@ -536,30 +556,29 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
   async function addImages(files, notesRef) {
     if (!currentNoteId || !files.length) return;
     const note = notes.find((item) => item.id === currentNoteId);
-    if ((note?.images || []).length) {
-      alert('無料版では、画像は1つのメモにつき1枚までです。別の画像は新しいメモに追加してください。');
-      return;
-    }
+    const legacyCount = (note?.images || []).length;
+    const available = MAX_IMAGE_COUNT - legacyCount - currentNoteImages.length;
+    if (available <= 0) { alert('画像は1つのメモに最大' + MAX_IMAGE_COUNT + '枚までです。'); return; }
+    const selected = files.slice(0, available);
     syncStatusEl.textContent = '画像を保存中…';
     addImageBtn.classList.add('is-saving');
     try {
-      const file = files[0];
-      const blob = await compressImage(file);
-      const image = {
-        id: makeImageId(),
-        inline: true,
-        dataUrl: await blobToDataUrl(blob),
-        name: file.name || 'image.jpg',
-        type: 'image/jpeg',
-        size: blob.size,
-      };
-      const images = [image];
-      await notesRef.doc(currentNoteId).update({
-        images,
+      const batch = db.batch();
+      const additions = [];
+      for (const file of selected) {
+        const blob = await compressImage(file);
+        const id = makeImageId();
+        const image = { id, dataUrl: await blobToDataUrl(blob), name: file.name || 'image.jpg', type: 'image/jpeg', size: blob.size, createdAt: firebase.firestore.FieldValue.serverTimestamp() };
+        batch.set(notesRef.doc(currentNoteId).collection('images').doc(id), image);
+        additions.push(image);
+      }
+      batch.update(notesRef.doc(currentNoteId), {
+        imageCount: legacyCount + currentNoteImages.length + additions.length,
         updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
       });
-      if (note) note.images = images;
-      renderNoteImages(note || { id: currentNoteId, images });
+      await batch.commit();
+      currentNoteImages = [...currentNoteImages, ...additions];
+      renderNoteImages(note || { id: currentNoteId, images: [] });
       syncStatusEl.textContent = '同期済み ✓';
     } catch (err) {
       console.error(err);
@@ -573,7 +592,11 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
 
   function renderNoteImages(note) {
     noteImagesEl.innerHTML = '';
-    (note.images || []).forEach((attachment) => {
+    const allImages = [
+      ...(note.images || []).map((image) => ({ ...image, source: 'legacy' })),
+      ...currentNoteImages.map((image) => ({ ...image, source: 'collection' })),
+    ];
+    allImages.forEach((attachment) => {
       const card = document.createElement('div');
       card.className = 'note-image-card';
       const image = document.createElement('img');
@@ -596,17 +619,38 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
     const note = notes.find((item) => item.id === currentNoteId);
     syncStatusEl.textContent = '画像を削除中…';
     try {
+      if (attachment.source === 'collection') {
+        await currentNotesRef.doc(currentNoteId).collection('images').doc(attachment.id).delete();
+        currentNoteImages = currentNoteImages.filter((image) => image.id !== attachment.id);
+      } else {
+        const images = (note?.images || []).filter((image) => image.id !== attachment.id);
+        await currentNotesRef.doc(currentNoteId).update({ images });
+        if (note) note.images = images;
+      }
       await currentNotesRef.doc(currentNoteId).update({
-        images: [],
+        imageCount: (note?.images || []).length + currentNoteImages.length,
         updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
       });
-      if (note) note.images = [];
       renderNoteImages(note || { id: currentNoteId, images: [] });
       syncStatusEl.textContent = '同期済み ✓';
     } catch (err) {
       console.error(err);
       syncStatusEl.textContent = '画像の削除エラー';
     }
+  }
+
+  function watchImages(note) {
+    if (unsubscribeImages) unsubscribeImages();
+    currentNoteImages = [];
+    if (!currentNotesRef || !note?.id) return;
+    unsubscribeImages = currentNotesRef.doc(note.id).collection('images').orderBy('createdAt', 'asc').onSnapshot((snapshot) => {
+      currentNoteImages = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+      const latestNote = notes.find((item) => item.id === note.id);
+      if (latestNote && currentNoteId === note.id) renderNoteImages(latestNote);
+    }, (err) => {
+      console.error('画像の同期に失敗しました', err);
+      syncStatusEl.textContent = '画像の同期エラー';
+    });
   }
 
   function openImageDialog(url, alt) {
@@ -758,7 +802,8 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
       const li = document.createElement('li');
       li.className = 'note-item' + (note.id === currentNoteId ? ' active' : '');
       const title = note.title && note.title.trim() ? note.title : '(無題)';
-      const preview = (note.content || '').slice(0, 60).replace(/\n/g, ' ') || ((note.images || []).length ? '📷 画像 ' + note.images.length + '枚' : '');
+      const imageCount = note.imageCount ?? (note.images || []).length;
+      const preview = (note.content || '').slice(0, 60).replace(/\n/g, ' ') || (imageCount ? '📷 画像 ' + imageCount + '枚' : '');
       const date = note.updatedAt && note.updatedAt.toDate
         ? note.updatedAt.toDate().toLocaleString('ja-JP')
         : '';
@@ -791,6 +836,9 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
   function renderEditor() {
     const note = notes.find((n) => n.id === currentNoteId);
     if (!note) {
+      if (unsubscribeImages) unsubscribeImages();
+      unsubscribeImages = null;
+      currentNoteImages = [];
       titleInput.style.display = 'none';
       contentInput.style.display = 'none';
       contentView.style.display = 'none';
@@ -814,6 +862,7 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
     contentInput.value = note.content || '';
     renderNoteTags(note);
     renderNoteImages(note);
+    watchImages(note);
     editorMeta.textContent = note.updatedAt && note.updatedAt.toDate
       ? '最終更新: ' + note.updatedAt.toDate().toLocaleString('ja-JP')
       : '';
