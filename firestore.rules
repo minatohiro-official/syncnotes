@@ -1,0 +1,25 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 既存のメモ。ログイン中の本人だけが自分のメモを操作できます。
+    match /users/{userId}/notes/{noteId} {
+      allow read, create, update, delete: if request.auth != null
+        && request.auth.uid == userId;
+
+      // 添付画像は1枚ずつ別ドキュメントに保存します。
+      // Firestoreの1ドキュメント上限を避け、画像も同じ本人だけに同期します。
+      match /images/{imageId} {
+        allow read, delete: if request.auth != null && request.auth.uid == userId;
+        allow create, update: if request.auth != null
+          && request.auth.uid == userId
+          && request.resource.data.keys().hasOnly(['id', 'dataUrl', 'name', 'type', 'size', 'createdAt'])
+          && request.resource.data.type == 'image/jpeg'
+          && request.resource.data.size is number
+          && request.resource.data.size < 360 * 1024
+          && request.resource.data.dataUrl is string
+          && request.resource.data.dataUrl.size() < 500000;
+      }
+    }
+  }
+}
