@@ -58,6 +58,10 @@ let saveTimer = null;
 let currentNotesRef = null;
 let activeTagFilter = null;
 
+const prediction = window.SyncNotesPrediction?.attach({
+  inputs: [titleInput, contentInput],
+});
+
 // --- 文字サイズ・フォント設定 ---
 // メモの内容ではなく端末ごとの表示設定なので、FirestoreではなくlocalStorageに保存する
 (function initFontSettings() {
@@ -345,6 +349,7 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
   });
 
   auth.onAuthStateChanged((user) => {
+    prediction?.setUser(user?.uid || null);
     if (user) {
       loginScreen.style.display = 'none';
       appScreen.style.display = 'block';
@@ -362,6 +367,7 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
     unsubscribeNotes = notesRef.orderBy('updatedAt', 'desc').onSnapshot(
       (snapshot) => {
         notes = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+        prediction?.observe(notes);
         syncStatusEl.textContent = '同期済み ✓';
         renderNotesList();
         if (currentNoteId) {
@@ -835,6 +841,7 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
 
   function renderEditor() {
     const note = notes.find((n) => n.id === currentNoteId);
+    prediction?.setEditing(!!note);
     if (!note) {
       if (unsubscribeImages) unsubscribeImages();
       unsubscribeImages = null;
@@ -987,7 +994,8 @@ if (typeof window.FIREBASE_CONFIG === 'undefined' ||
 
   copyNoteBtn.addEventListener('click', copyCurrentNote);
 
-  contentInput.addEventListener('blur', () => {
+  contentInput.addEventListener('blur', (event) => {
+    if (event.relatedTarget?.closest('.prediction-bar')) return;
     showContentViewMode();
     resetPageScroll();
   });
@@ -1014,3 +1022,4 @@ if ('serviceWorker' in navigator) {
     });
   });
 }
+

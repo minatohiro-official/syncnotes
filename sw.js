@@ -1,12 +1,14 @@
 // SyncNotes Service Worker
 // 静的アセットのキャッシュのみ担当。メモのデータ同期はFirestoreのオフライン機能に任せる。
 
-const CACHE_NAME = 'syncnotes-v2';
+const CACHE_NAME = 'syncnotes-v3-prediction';
 const ASSETS = [
   './',
   './index.html',
   './style.css',
   './app.js',
+  './prediction.js',
+  './prediction.css',
   './firebase-config.js',
   './manifest.json',
 ];
@@ -44,3 +46,4 @@ self.addEventListener('fetch', (event) => {
     }).catch(() => caches.match(event.request))
   );
 });
+
