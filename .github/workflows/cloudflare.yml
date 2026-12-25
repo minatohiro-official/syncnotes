@@ -1,0 +1,41 @@
+name: Publish syncnotes to Cloudflare
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: syncnotes-cloudflare
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.repository == 'minatohiro-official/syncnotes' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Prepare public files
+        run: |
+          mkdir _site
+          cp -R index.html app.js bridge.js firebase-config.js icons manifest.json prediction.css prediction.js style.css sw.js _site/
+          sed -i 's|"start_url": "./index.html"|"start_url": "./"|' _site/manifest.json
+          sed -i "s|'./index.html',||" _site/sw.js
+          test -z "$(find _site -type l -print -quit)"
+          echo '{"name":"syncnotes","compatibility_date":"2026-01-01","assets":{"directory":"./_site","html_handling":"auto-trailing-slash"}}' > cf-site.json
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Install Wrangler
+        run: npm install --prefix "$RUNNER_TEMP/cf" --no-audit --no-fund wrangler@4
+      - name: Publish static site
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: '"$RUNNER_TEMP/cf/node_modules/.bin/wrangler" deploy --config cf-site.json'
+      - name: Check published homepage
+        run: |
+          curl -fsSL --retry 3 https://syncnotes.manabit.workers.dev/ -o "$RUNNER_TEMP/home.html"
+          grep -Fq 'SyncNotes' "$RUNNER_TEMP/home.html"
