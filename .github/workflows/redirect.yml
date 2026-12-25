@@ -1,0 +1,52 @@
+name: Redirect legacy URLs to syncnotes
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.repository == 'minatohiro-official/syncnotes'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build redirect only
+        run: |
+          mkdir _site
+          touch _site/.nojekyll
+          cat > _site/index.html <<'HTML'
+          <!doctype html>
+          <html lang="ja"><head><meta charset="utf-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1">
+          <meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
+          <link rel="canonical" href="https://syncnotes.manabit.workers.dev/">
+          <title>SyncNotes｜移転のお知らせ</title>
+          <script>location.replace("https://syncnotes.manabit.workers.dev/"+location.search+location.hash);</script>
+          <noscript><meta http-equiv="refresh" content="0;url=https://syncnotes.manabit.workers.dev/"></noscript>
+          </head><body><a href="https://syncnotes.manabit.workers.dev/">新しいページを開く</a></body></html>
+          HTML
+          cp _site/index.html _site/404.html
+          cat > _site/sw.js <<'JS'
+          self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()));
+          self.addEventListener('activate',event=>event.waitUntil(self.registration.unregister()));
+          JS
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+      - name: Wait for artifact registration
+        run: sleep 20
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
